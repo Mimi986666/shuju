@@ -4,7 +4,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 from datetime import datetime, timedelta
 
-from src.data_generator import generate_consumption_data, save_to_csv
+from src.data_generator import generate_consumption_data, save_to_csv, CONSUMPTION_CATEGORIES, ITEM_LOCATIONS
 from src.data_processor import (
     filter_by_month, filter_school_days,
     calculate_daily_average, calculate_category_ratio,
@@ -14,15 +14,11 @@ from src.data_processor import (
 )
 from src.database import init_database, add_consumption, load_from_database, save_to_database
 
-CONSUMPTION_TYPES = ['就餐', '超市', '外卖', '网购', '水电费']
-
-LOCATION_MAP = {
-    '就餐': ['一食堂', '二食堂', '三食堂', '教工餐厅'],
-    '超市': ['校内超市', '便利店', '小卖部'],
-    '外卖': ['外卖配送', '校外餐馆'],
-    '网购': ['淘宝', '京东', '拼多多', '其他平台'],
-    '水电费': ['宿舍缴费', '校园卡充值']
-}
+# ========== 【改动】获取所有消费大类和细分项 ===========
+CONSUMPTION_CATEGORIES_LIST = list(CONSUMPTION_CATEGORIES.keys())
+ALL_ITEMS = []
+for items in CONSUMPTION_CATEGORIES.values():
+    ALL_ITEMS.extend(items)
 
 TIME_SEGMENT_COLORS = {
     '凌晨': '#3B528B',
@@ -54,40 +50,52 @@ def main():
     with st.sidebar:
         st.header('⚙️ 筛选条件')
         
+        # ========== 【保持】月份筛选不变 ===========
         selected_month = st.selectbox('📅 选择月份', month_options, index=0)
         
-        selected_types = st.multiselect(
-            '🏷️ 消费类型',
-            CONSUMPTION_TYPES,
-            default=CONSUMPTION_TYPES,
-            help='选择要显示的消费类型'
+        # ========== 【改动】消费大类多选筛选 ===========
+        selected_categories = st.multiselect(
+            '🏷️ 消费大类',
+            CONSUMPTION_CATEGORIES_LIST,
+            default=CONSUMPTION_CATEGORIES_LIST,
+            help='选择要显示的消费大类'
         )
         
+        # ========== 【保持】月度预算不变 ===========
         budget = st.number_input('💰 月度预算（元）', min_value=0, max_value=10000, value=2000, step=100)
     
     selected_year = int(selected_month.split('年')[0])
     selected_month_num = int(selected_month.split('年')[1].replace('月', ''))
     
     st.header('✏️ 新增消费记录')
-    record_col1, record_col2, record_col3, record_col4, record_col5 = st.columns([1, 1, 1, 1, 0.5])
+    record_col1, record_col2, record_col3, record_col4, record_col5, record_col6 = st.columns([1, 1, 1, 1, 1, 0.5])
     
     with record_col1:
-        record_type = st.selectbox('消费类型', CONSUMPTION_TYPES, key='record_type')
+        # ========== 【改动】消费大类下拉框 ===========
+        record_category = st.selectbox('消费大类', CONSUMPTION_CATEGORIES_LIST, key='record_category')
     
     with record_col2:
-        record_location = st.selectbox('消费地点', LOCATION_MAP[record_type], key='record_location')
+        # ========== 【改动】细分项下拉框（根据大类动态更新）==========
+        record_items = CONSUMPTION_CATEGORIES[record_category]
+        record_item = st.selectbox('消费类型', record_items, key='record_item')
     
     with record_col3:
-        record_amount = st.number_input('消费金额', min_value=0.01, max_value=1000.0, value=15.0, step=0.01, key='record_amount')
+        # ========== 【改动】消费地点下拉框（根据细分项动态更新）==========
+        record_locations = ITEM_LOCATIONS[record_item]
+        record_location = st.selectbox('消费地点', record_locations, key='record_location')
     
     with record_col4:
-        record_date = st.date_input('消费日期', datetime.now(), key='record_date')
+        record_amount = st.number_input('消费金额', min_value=0.01, max_value=1000.0, value=15.0, step=0.01, key='record_amount')
     
     with record_col5:
+        record_date = st.date_input('消费日期', datetime.now(), key='record_date')
+    
+    with record_col6:
         record_time = st.time_input('消费时间', datetime.now().time(), key='record_time')
         if st.button('📝 添加', key='add_record'):
             consume_time = datetime.combine(record_date, record_time).strftime('%Y-%m-%d %H:%M:%S')
-            add_consumption(consume_time, record_type, record_amount, record_location)
+            # ========== 【改动】添加消费大类字段 ===========
+            add_consumption(consume_time, record_category, record_item, record_amount, record_location)
             st.success('✅ 添加成功！')
             st.rerun()
     
@@ -96,8 +104,9 @@ def main():
     filtered_df = filter_by_month(df, selected_year, selected_month_num)
     filtered_df = filter_school_days(filtered_df)
     
-    if selected_types:
-        filtered_df = filtered_df[filtered_df['消费类型'].isin(selected_types)]
+    # ========== 【改动】按消费大类筛选 ===========
+    if selected_categories:
+        filtered_df = filtered_df[filtered_df['消费大类'].isin(selected_categories)]
     
     monthly_total = calculate_monthly_total(filtered_df)
     daily_avg = calculate_daily_average(filtered_df)
@@ -109,6 +118,7 @@ def main():
     
     overbudget, over_amount = detect_overbudget(monthly_total, budget)
     
+    # ========== 【保持】超支预警功能不变 ===========
     if overbudget:
         st.error(f"⚠️ 超支预警！本月已消费 ¥{monthly_total}，超出预算 ¥{over_amount}")
     
@@ -150,7 +160,7 @@ def main():
                 values=category_ratio.values,
                 names=category_ratio.index,
                 hole=0.3,
-                title='消费类型分布',
+                title='消费大类分布',
                 color_discrete_sequence=px.colors.qualitative.Set3
             )
             st.plotly_chart(fig_pie, width='stretch')
@@ -211,11 +221,12 @@ def main():
     
     st.subheader('📋 消费明细')
     
-    detail_types = st.multiselect(
-        '筛选消费类型',
-        CONSUMPTION_TYPES,
-        default=CONSUMPTION_TYPES,
-        key='detail_types'
+    # ========== 【改动】消费大类筛选 ===========
+    detail_categories = st.multiselect(
+        '筛选消费大类',
+        CONSUMPTION_CATEGORIES_LIST,
+        default=CONSUMPTION_CATEGORIES_LIST,
+        key='detail_categories'
     )
     
     col1, col2, col3 = st.columns([2, 2, 1])
@@ -232,14 +243,15 @@ def main():
         st.rerun()
     
     detail_df = filtered_df[
-        (filtered_df['消费类型'].isin(detail_types)) &
+        (filtered_df['消费大类'].isin(detail_categories)) &
         (filtered_df['消费时间'] >= pd.to_datetime(detail_start)) &
         (filtered_df['消费时间'] <= pd.to_datetime(detail_end) + timedelta(days=1)) &
         (filtered_df['消费金额'] >= amount_range[0]) &
         (filtered_df['消费金额'] <= amount_range[1])
     ]
     
-    detail_df = detail_df[['消费时间', '消费类型', '消费金额', '消费地点']].sort_values('消费时间', ascending=False)
+    # ========== 【改动】表头改为中文，包含消费大类字段 ===========
+    detail_df = detail_df[['消费时间', '消费大类', '消费类型', '消费金额', '消费地点']].sort_values('消费时间', ascending=False)
     detail_df['消费时间'] = detail_df['消费时间'].dt.strftime('%Y-%m-%d %H:%M:%S')
     
     st.dataframe(detail_df, use_container_width=True, hide_index=True)

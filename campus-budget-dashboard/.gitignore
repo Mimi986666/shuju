@@ -12,3 +12,4 @@ data/*.csv
 .tox/
 .coverage
 htmlcov/
+.venv/
